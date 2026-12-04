@@ -60,6 +60,9 @@ def handle_error(error):
         type(error).__name__
     )
 
+    if isinstance(error, requests.exceptions.SSLError):
+        logger.error("SSL details: %s", error)
+
     return jsonify({
         "error": "Incident integration failed"
     }), 502

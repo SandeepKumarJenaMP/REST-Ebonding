@@ -42,6 +42,28 @@ Ensure that `(.venv)` appears at the beginning of the terminal prompt.
 ```cmd
 python -m pip install -r requirements.txt
 ```
+### SSL Certificate Configuration (Important)
+
+Company laptops may encounter SSL certificate verification errors when connecting to external REST APIs due to corporate certificate or proxy configurations.
+
+The project uses `truststore` to access the Windows certificate store while keeping SSL certificate verification enabled.
+
+The library is included in `requirements.txt` and will be installed automatically when running:
+
+```cmd
+python -m pip install -r requirements.txt
+```
+
+If `truststore` is missing, install it manually with the virtual environment activated:
+
+```cmd
+python -m pip install truststore
+```
+
+The required configuration has already been added to `src/app.py`. No additional code changes are necessary.
+
+Do not disable SSL certificate verification using `verify=False`. If certificate errors persist, contact IT support for the approved certificate configuration.
+
 
 ### 6. Configure environment variables
 

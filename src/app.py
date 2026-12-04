@@ -1,9 +1,12 @@
+import truststore
+truststore.inject_into_ssl()
 
 from flask import Flask, jsonify
 
 from src.config import config
 from src.routes.incident_routes import incident_bp
 from src.utils.logger import logger
+
 
 
 def create_app():
