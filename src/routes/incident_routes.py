@@ -14,6 +14,11 @@ from src.services import sdp_service
 from src.services import servicenow_service
 from src.utils.logger import logger
 
+from src.incidents.update_comments_attachment import (
+    update_from_sdp,
+    update_from_servicenow
+)
+
 
 incident_bp = Blueprint(
     "incidents",
@@ -165,3 +170,86 @@ def create_snow_incident():
 
     except Exception as error:
         return handle_error(error)
+
+
+@incident_bp.route("/update/sdp", methods=["POST"])
+def update_sdp_incident():
+
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON body"}), 400
+
+    sdp_id = data.get("sdp_id")
+    comment = data.get("comment", "")
+    comment_id = data.get("comment_id")
+    attachment_ids = data.get("attachment_ids", [])
+
+    if not sdp_id:
+        return jsonify({"error": "sdp_id is required"}), 400
+
+    if not isinstance(comment, str):
+        return jsonify({"error": "Invalid comment"}), 400
+
+    if not isinstance(attachment_ids, list):
+        return jsonify({"error": "Invalid attachment_ids"}), 400
+
+    if comment.strip() and not comment_id:
+        return jsonify({"error": "comment_id is required"}), 400
+
+    try:
+        result = update_from_sdp(
+            sdp_id,
+            comment,
+            attachment_ids,
+            comment_id=comment_id
+        )
+
+        return jsonify(result), 200
+
+    except ValueError:
+        return jsonify({"error": "Invalid update or mapping"}), 400
+
+    except Exception:
+        return jsonify({"error": "Synchronization failed"}), 502
+
+@incident_bp.route("/update/servicenow", methods=["POST"])
+def update_servicenow_incident():
+
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid JSON body"}), 400
+
+    snow_sys_id = data.get("snow_sys_id")
+    comment = data.get("comment", "")
+    comment_id = data.get("comment_id")
+    attachment_ids = data.get("attachment_ids", [])
+
+    if not snow_sys_id:
+        return jsonify({"error": "snow_sys_id is required"}), 400
+
+    if not isinstance(comment, str):
+        return jsonify({"error": "Invalid comment"}), 400
+
+    if not isinstance(attachment_ids, list):
+        return jsonify({"error": "Invalid attachment_ids"}), 400
+
+    if comment.strip() and not comment_id:
+        return jsonify({"error": "comment_id is required"}), 400
+
+    try:
+        result = update_from_servicenow(
+            snow_sys_id,
+            comment,
+            attachment_ids,
+            comment_id=comment_id
+        )
+
+        return jsonify(result), 200
+
+    except ValueError:
+        return jsonify({"error": "Invalid update or mapping"}), 400
+
+    except Exception:
+        return jsonify({"error": "Synchronization failed"}), 502

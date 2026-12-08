@@ -204,3 +204,242 @@ def list_new_requests(since_ms, prefix, batch_size=50):
         start_index += len(requests_list)
 
     return all_requests
+
+
+
+def upload_request_attachment(
+    request_id,
+    file_name,
+    file_content,
+    content_type="application/octet-stream"
+):
+    """Upload a binary attachment to an existing SDP request."""
+
+    global _access_token
+
+    request_id = quote(str(request_id), safe="")
+
+    url = f"{config.SDP_REQUESTS_URL}/{request_id}/_uploads"
+
+    def send_upload():
+        headers = {
+            "Authorization": f"Zoho-oauthtoken {_access_token}",
+            "Accept": "application/vnd.manageengine.sdp.v3+json"
+        }
+
+        files = {
+            "filename": (
+                file_name,
+                file_content,
+                content_type
+            )
+        }
+
+        data = {
+            "addtoattachment": "true"
+        }
+
+        return requests.post(
+            url,
+            headers=headers,
+            files=files,
+            data=data,
+            timeout=config.REQUEST_TIMEOUT,
+            allow_redirects=False
+        )
+
+    if not _access_token:
+        refresh_access_token()
+
+    response = send_upload()
+
+    if response.status_code == 401:
+        refresh_access_token()
+        response = send_upload()
+
+    response.raise_for_status()
+
+    result = response.json()
+
+    statuses = result.get("response_status", [])
+    if isinstance(statuses, dict):
+        statuses = [statuses]
+
+    for status in statuses:
+        if status.get("status") in ("failed", "failure"):
+            raise RuntimeError("SDP attachment upload failed")
+
+    uploaded_files = result.get("files", [])
+
+    if not uploaded_files:
+        raise RuntimeError(
+            "SDP did not return uploaded attachment details"
+        )
+
+    return uploaded_files[0]
+
+
+
+def download_sdp_attachment(download_url):
+    """
+    Download an attachment using the existing SDP OAuth token.
+    download_url must be an approved SDP API URL.
+    """
+
+    from urllib.parse import urlparse
+
+    parsed = urlparse(download_url)
+    base = urlparse(config.SDP_REQUESTS_URL)
+
+    if parsed.scheme != "https" or parsed.netloc != base.netloc:
+        raise ValueError("Invalid SDP attachment URL")
+
+    def send_download():
+        return requests.get(
+            download_url,
+            headers={
+                "Authorization": f"Zoho-oauthtoken {_access_token}",
+                "Accept": "application/vnd.manageengine.sdp.v3+json"
+            },
+            timeout=30
+        )
+
+    if not _access_token:
+        refresh_access_token()
+
+    response = send_download()
+
+    if response.status_code == 401:
+        refresh_access_token()
+        response = send_download()
+
+    response.raise_for_status()
+
+    return response.content
+
+def get_request_notes(request_id):
+    if not request_id:
+        raise ValueError("Request ID is required")
+
+    result = sdp_request(
+        "GET",
+        f"/{request_id}/notes"
+    )
+
+    return result["notes"]
+
+
+def add_request_note(request_id, comment, public=False):
+
+    if not request_id:
+        raise ValueError("Request ID is required")
+
+    if not comment or not comment.strip():
+        raise ValueError("Comment is required")
+
+    payload = {
+        "request_note": {
+            "description": comment.strip(),
+            "show_to_requester": public,
+            "mark_first_response": False,
+            "add_to_linked_requests": False,
+            "notify_technician": False
+        }
+    }
+
+    return sdp_request(
+        "POST",
+        f"/{request_id}/notes",
+        payload=payload
+    )
+
+def list_request_attachments(request_id):
+    request = get_request(request_id)
+    return request.get("attachments", [])
+
+
+def download_sdp_attachment(request_id, file_id):
+    url = (
+        f"{config.SDP_REQUESTS_URL}"
+        f"/{request_id}/_uploads/{file_id}"
+    )
+
+    def download():
+        return requests.get(
+            url,
+            headers={
+                "Authorization": f"Zoho-oauthtoken {_access_token}"
+            },
+            timeout=config.REQUEST_TIMEOUT,
+            allow_redirects=False
+        )
+
+    response = download()
+
+    if response.status_code == 401:
+        refresh_access_token()
+        response = download()
+
+    if 300 <= response.status_code < 400:
+        raise RuntimeError("Unexpected attachment redirect")
+
+    response.raise_for_status()
+
+    return response.content
+
+
+def upload_request_attachment(
+    request_id,
+    filename,
+    file_content,
+    content_type="application/octet-stream"
+):
+    url = (
+        f"{config.SDP_REQUESTS_URL}"
+        f"/{request_id}/_uploads"
+    )
+
+    def upload():
+        return requests.post(
+            url,
+            headers={
+                "Authorization": f"Zoho-oauthtoken {_access_token}",
+                "Accept": "application/vnd.manageengine.sdp.v3+json"
+            },
+            files={
+                "filename": (
+                    filename,
+                    file_content,
+                    content_type
+                )
+            },
+            data={"addtoattachment": "true"},
+            timeout=config.REQUEST_TIMEOUT,
+            allow_redirects=False
+        )
+
+    response = upload()
+
+    if response.status_code == 401:
+        refresh_access_token()
+        response = upload()
+
+    if 300 <= response.status_code < 400:
+        raise RuntimeError("Unexpected attachment redirect")
+
+    response.raise_for_status()
+
+    result = response.json()
+
+    statuses = result.get("response_status", [])
+
+    if isinstance(statuses, dict):
+        statuses = [statuses]
+
+    if not statuses or any(
+        str(status.get("status_code")) != "2000"
+        for status in statuses
+    ):
+        raise RuntimeError("SDP attachment upload failed")
+
+    return result

@@ -147,3 +147,161 @@ def list_new_incidents(since_ms, prefix, batch_size=50):
         offset += batch_size
 
     return all_incidents
+
+
+
+def snow_api_request(
+    method,
+    endpoint,
+    params=None,
+    data=None,
+    headers=None
+):
+    """Reusable authenticated request for ServiceNow APIs."""
+
+    request_headers = {
+        "Accept": "application/json"
+    }
+
+    if headers:
+        request_headers.update(headers)
+
+    response = requests.request(
+        method=method,
+        url=f"{config.SNOW_BASE_URL}{endpoint}",
+        auth=(
+            config.SNOW_USERNAME,
+            config.SNOW_PASSWORD
+        ),
+        headers=request_headers,
+        params=params,
+        data=data,
+        timeout=config.REQUEST_TIMEOUT,
+        allow_redirects=False
+    )
+
+    response.raise_for_status()
+
+    if response.status_code == 204 or not response.content:
+        return {}
+
+    content_type = response.headers.get("Content-Type", "")
+
+    if "application/json" in content_type:
+        return response.json()
+
+    return response.content
+
+
+def get_incident_journal(sys_id, journal_type="comments"):
+    """
+    Retrieve comments or work notes for a ServiceNow incident.
+
+    journal_type:
+        comments   -> Additional comments
+        work_notes -> Internal work notes
+    """
+    if journal_type not in ("comments", "work_notes"):
+        raise ValueError("journal_type must be 'comments' or 'work_notes'")
+
+    params = {
+        "sysparm_query": (
+            f"name=incident^element_id={sys_id}^element={journal_type}"
+            "^ORDERBYDESCsys_created_on"
+        ),
+        "sysparm_fields": (
+            "sys_id,element_id,element,value,sys_created_by,sys_created_on"
+        ),
+        "sysparm_limit": 100
+    }
+
+    response = snow_api_request(
+        "GET",
+        "/api/now/table/sys_journal_field",
+        params=params
+    )
+
+    return response.get("result", [])
+
+
+def add_incident_comment(sys_id, comment, journal_type="comments"):
+    """
+    Add an additional comment or work note to an existing incident.
+    """
+    if not comment or not comment.strip():
+        raise ValueError("Comment cannot be empty")
+
+    if journal_type not in ("comments", "work_notes"):
+        raise ValueError("Invalid journal_type")
+
+    payload = {
+        journal_type: comment.strip()
+    }
+
+    return snow_request(
+        "PATCH",
+        f"/{sys_id}",
+        payload=payload
+    )
+
+def download_incident_attachment(attachment_sys_id):
+    """
+    Download an attachment from ServiceNow as binary data.
+    """
+    if not attachment_sys_id:
+        raise ValueError("Attachment sys_id is required")
+
+    return snow_api_request(
+        "GET",
+        f"/api/now/attachment/{attachment_sys_id}/file"
+    )
+
+def list_incident_attachments(sys_id):
+
+    if not sys_id:
+        raise ValueError("Incident sys_id is required")
+
+    params = {
+        "sysparm_query": (
+            f"table_name=incident^table_sys_id={sys_id}"
+        ),
+        "sysparm_limit": 100
+    }
+
+    response = snow_api_request(
+        "GET",
+        "/api/now/attachment",
+        params=params
+    )
+
+    return response.get("result", [])
+
+
+def upload_incident_attachment(
+    sys_id,
+    filename,
+    file_content,
+    content_type="application/octet-stream"
+):
+
+    if not sys_id:
+        raise ValueError("Incident sys_id is required")
+
+    if not filename:
+        raise ValueError("Filename is required")
+
+    params = {
+        "table_name": "incident",
+        "table_sys_id": sys_id,
+        "file_name": filename
+    }
+
+    return snow_api_request(
+        "POST",
+        "/api/now/attachment/file",
+        params=params,
+        data=file_content,
+        headers={
+            "Content-Type": content_type
+        }
+    )

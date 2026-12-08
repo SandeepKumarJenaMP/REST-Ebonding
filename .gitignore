@@ -26,3 +26,6 @@ data/*.tmp
 
 # Node.js
 node_modules/
+
+data/update-tracking.json
+data/update-tracking.tmp
