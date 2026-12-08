@@ -29,3 +29,21 @@ WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 MAPPING_FILE = BASE_DIR / "data" / "incident-mapping.json"
 
 REQUEST_TIMEOUT = 30
+
+
+# Automatic incident synchronization
+SYNC_ENABLED = os.getenv(
+    "SYNC_ENABLED", "false"
+).lower() == "true"
+
+SYNC_INTERVAL = int(
+    os.getenv("SYNC_INTERVAL", "30")
+)
+
+SYNC_BATCH_SIZE = int(
+    os.getenv("SYNC_BATCH_SIZE", "50")
+)
+
+SYNC_TEST_PREFIX = os.getenv(
+    "SYNC_TEST_PREFIX", "AUTO-SYNC-TEST"
+)
