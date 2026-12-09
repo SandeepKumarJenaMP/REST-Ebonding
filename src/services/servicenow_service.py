@@ -305,3 +305,45 @@ def upload_incident_attachment(
             "Content-Type": content_type
         }
     )
+
+def add_incident_comment_with_id(
+    sys_id,
+    comment,
+    journal_type="work_notes"
+):
+    comment = comment.strip()
+
+    # Get existing journal IDs before posting
+    existing_journals = get_incident_journal(
+        sys_id, journal_type
+    )
+
+    existing_ids = {
+        str(item["sys_id"])
+        for item in existing_journals
+    }
+
+    # Post clean comment without REST-EBONDING marker
+    add_incident_comment(
+        sys_id,
+        comment,
+        journal_type=journal_type
+    )
+
+    # Retrieve updated journal entries
+    updated_journals = get_incident_journal(
+        sys_id, journal_type
+    )
+
+    matches = [
+        item for item in updated_journals
+        if str(item["sys_id"]) not in existing_ids
+        and item.get("value", "").strip() == comment
+    ]
+
+    if len(matches) != 1:
+        raise RuntimeError(
+            "Unable to uniquely identify destination journal ID"
+        )
+
+    return str(matches[0]["sys_id"])

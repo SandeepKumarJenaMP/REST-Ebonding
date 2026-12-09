@@ -3,11 +3,14 @@ from src.utils.update_tracking import (
     mark_processed,
     is_synced_copy,
     build_synced_comment,
-    is_synced_comment
+    is_synced_comment,
+    should_skip_comment,
+    mark_pending,
+    has_pending_comment
 )
 def list_incident_attachments(incident_sys_id):
 
-    result = snow_api_request(
+    result = servicenow_service.snow_api_request(
         "GET",
         "/api/now/attachment",
         params={
@@ -26,7 +29,7 @@ def list_incident_attachments(incident_sys_id):
 
 def download_incident_attachment(attachment_sys_id):
 
-    return snow_api_request(
+    return servicenow_service.snow_api_request(
         "GET",
         f"/api/now/attachment/{attachment_sys_id}/file",
         headers={
@@ -42,7 +45,7 @@ def upload_incident_attachment(
     content_type="application/octet-stream"
 ):
 
-    result = snow_api_request(
+    result = servicenow_service.snow_api_request(
         "POST",
         "/api/now/attachment/file",
         params={
@@ -85,7 +88,8 @@ def update_from_sdp(sdp_id, comment, attachment_ids=None,comment_id=None):
         raise ValueError("ServiceNow sys_id not found")
 
     # Step 2: Retrieve source attachments
-    attachments = sdp_service.list_request_attachments(sdp_id)
+
+    attachments = sdp_service.list_all_request_attachments(sdp_id)
 
     attachment_map = {
         str(item["id"]): item
@@ -129,15 +133,35 @@ def update_from_sdp(sdp_id, comment, attachment_ids=None,comment_id=None):
                 f"Attachment {attachment_id} has no file_id"
             )
 
-        file_content = sdp_service.download_sdp_attachment(
-            sdp_id,
-            file_id
-        )
+        note_id = attachment.get("note_id")
+
+        if note_id:
+
+            file_content = (
+                sdp_service.download_sdp_note_attachment(
+                    sdp_id,
+                    note_id,
+                    file_id
+                )
+            )
+
+        else:
+
+            file_content = (
+                sdp_service.download_sdp_attachment(
+                    sdp_id,
+                    file_id
+                )
+            )
 
         files.append({
             "id": attachment_id,
             "name": attachment.get("name", "attachment"),
-            "content": file_content
+            "content": file_content,
+            "content_type": (
+                attachment.get("content_type")
+                or "application/octet-stream"
+            )
         })
     # Step 4: Upload attachments to ServiceNow
     transferred_files = []
@@ -147,7 +171,8 @@ def update_from_sdp(sdp_id, comment, attachment_ids=None,comment_id=None):
         response = servicenow_service.upload_incident_attachment(
             snow_sys_id,
             file["name"],
-            file["content"]
+            file["content"],
+            file["content_type"]
         )
 
         destination_id = response.get("result", {}).get("sys_id")
@@ -167,35 +192,39 @@ def update_from_sdp(sdp_id, comment, attachment_ids=None,comment_id=None):
     
     comment_updated = False
 
+    if (
+        not has_pending_comment("sdp", sdp_id)
+        and not should_skip_comment(
+            "sdp", sdp_id, comment_id, comment
+        )
+    ):
 
-    if comment and comment.strip():
+        mark_pending(
+            "sdp",
+            sdp_id,
+            "comment",
+            comment_id,
+            snow_sys_id
+        )
 
-        if not is_synced_comment(comment):
+        destination_id = (
+            servicenow_service.add_incident_comment_with_id(
+                snow_sys_id,
+                comment,
+                journal_type="work_notes"
+            )
+        )
 
-            if not is_processed(
-                "sdp", sdp_id, "comment", comment_id
-            ):
+        mark_processed(
+            "sdp",
+            sdp_id,
+            "comment",
+            comment_id,
+            destination_id=str(destination_id),
+            destination_incident_id=snow_sys_id
+        )
 
-                synced_comment = build_synced_comment(
-                    "sdp",
-                    comment_id,
-                    comment
-                )
-
-                servicenow_service.add_incident_comment(
-                    snow_sys_id,
-                    synced_comment,
-                    journal_type="work_notes"
-                )
-
-                mark_processed(
-                    "sdp",
-                    sdp_id,
-                    "comment",
-                    comment_id
-                )
-
-                comment_updated = True
+        comment_updated = True    
     # Step 6: Return synchronization result
     return {
         "status": "success",
@@ -315,38 +344,47 @@ def update_from_servicenow(
         
     comment_updated = False
 
-    if comment and comment.strip():
+    if (
+        not has_pending_comment("servicenow", snow_sys_id)
+        and not should_skip_comment(
+            "servicenow", snow_sys_id, comment_id, comment
+        )
+    ):
 
-        if not is_synced_comment(comment):
+        mark_pending(
+            "servicenow",
+            snow_sys_id,
+            "comment",
+            comment_id,
+            sdp_id
+        )
 
-            if not is_processed(
-                "servicenow",
-                snow_sys_id,
-                "comment",
-                comment_id
-            ):
+        response = sdp_service.add_request_note(
+            sdp_id,
+            comment,
+            public=False
+        )
 
-                synced_comment = build_synced_comment(
-                    "servicenow",
-                    comment_id,
-                    comment
-                )
+        destination_id = response.get(
+            "request_note", {}
+        ).get("id")
 
-                sdp_service.add_request_note(
-                    sdp_id,
-                    synced_comment,
-                    public=False
-                )
+        if not destination_id:
+            raise RuntimeError(
+                "SDP destination note ID not found"
+            )
 
-                mark_processed(
-                    "servicenow",
-                    snow_sys_id,
-                    "comment",
-                    comment_id
-                )
+        mark_processed(
+            "servicenow",
+            snow_sys_id,
+            "comment",
+            comment_id,
+            destination_id=str(destination_id),
+            destination_incident_id=sdp_id
+        )
 
-                comment_updated = True
-                
+        comment_updated = True
+
     # Step 6: Return synchronization result
     return {
         "status": "success",

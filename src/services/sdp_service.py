@@ -443,3 +443,120 @@ def upload_request_attachment(
         raise RuntimeError("SDP attachment upload failed")
 
     return result
+
+def get_request_note_details(request_id, note_id):
+
+    if not request_id or not note_id:
+        raise ValueError("Request ID and note ID are required")
+
+    result = sdp_request(
+        "GET",
+        f"/{request_id}/notes/{note_id}"
+    )
+
+    return result["request_note"]
+
+
+def list_note_attachments(request_id, note_id):
+
+    note = get_request_note_details(
+        request_id,
+        note_id
+    )
+
+    attachments = note.get("attachments") or []
+
+    return [
+        {
+            **attachment,
+            "note_id": str(note_id),
+            "attachment_source": "note"
+        }
+        for attachment in attachments
+    ]
+
+def download_sdp_note_attachment(
+    request_id,
+    note_id,
+    file_id
+):
+
+    if not request_id or not note_id or not file_id:
+        raise ValueError(
+            "Request ID, note ID and file ID are required"
+        )
+
+    url = (
+        f"{config.SDP_REQUESTS_URL}"
+        f"/{request_id}/notes/{note_id}"
+        f"/_uploads/{file_id}"
+    )
+
+    def download(token):
+        return requests.get(
+            url,
+            headers={
+                "Authorization": f"Zoho-oauthtoken {token}"
+            },
+            timeout=config.REQUEST_TIMEOUT,
+            allow_redirects=False
+        )
+
+    token = _access_token or refresh_access_token()
+
+    response = download(token)
+
+    if response.status_code == 401:
+        token = refresh_access_token()
+        response = download(token)
+
+    if 300 <= response.status_code < 400:
+        raise RuntimeError(
+            "Unexpected SDP attachment download redirect"
+        )
+
+    response.raise_for_status()
+
+    return response.content
+
+def list_all_request_attachments(request_id):
+
+    if not request_id:
+        raise ValueError("Request ID is required")
+
+    all_attachments = {}
+
+    # Retrieve request-level attachments
+    request_attachments = list_request_attachments(
+        request_id
+    )
+
+    for attachment in request_attachments:
+
+        attachment_id = str(attachment["id"])
+
+        all_attachments[attachment_id] = {
+            **attachment,
+            "note_id": None,
+            "attachment_source": "request"
+        }
+
+    # Retrieve note-level attachments
+    notes = get_request_notes(request_id)
+
+    for note in notes:
+
+        note_id = str(note["id"])
+
+        note_attachments = list_note_attachments(
+            request_id,
+            note_id
+        )
+
+        for attachment in note_attachments:
+
+            attachment_id = str(attachment["id"])
+
+            all_attachments[attachment_id] = attachment
+
+    return list(all_attachments.values())

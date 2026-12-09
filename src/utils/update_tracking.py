@@ -2,8 +2,6 @@ import json
 from pathlib import Path
 from threading import RLock
 
-
-
 TRACKING_FILE = (
     Path(__file__).resolve().parents[2]
     / "data"
@@ -115,3 +113,71 @@ def is_synced_comment(comment):
         return False
 
     return "[REST-EBONDING:" in comment
+
+def should_skip_comment(source, incident_id, comment_id, comment):
+
+    # Skip empty comments
+    if not comment or not comment.strip():
+        return True
+
+    # Skip previously processed comments
+    if is_processed(
+        source,
+        incident_id,
+        "comment",
+        comment_id
+    ):
+        return True
+
+    # Skip comments received from the opposite system
+    if is_synced_copy(
+        source,
+        incident_id,
+        "comment",
+        comment_id
+    ):
+        return True
+
+    # Backward compatibility for old synchronized comments
+    if is_synced_comment(comment):
+        return True
+
+    return False
+
+def mark_pending(source, incident_id, item_type, item_id,
+                 destination_incident_id):
+
+    key = f"{source}:{incident_id}:{item_type}:{item_id}"
+
+    with _lock:
+        data = read_tracking()
+
+        data[key] = {
+            "source": source,
+            "incident_id": incident_id,
+            "item_type": item_type,
+            "item_id": item_id,
+            "destination_incident_id": destination_incident_id,
+            "destination_id": None,
+            "status": "pending"
+        }
+
+        write_tracking(data)
+
+
+def has_pending_comment(source, incident_id):
+
+    opposite_source = {
+        "sdp": "servicenow",
+        "servicenow": "sdp"
+    }[source]
+
+    with _lock:
+        return any(
+            record.get("source") == opposite_source
+            and record.get("item_type") == "comment"
+            and record.get("status") == "pending"
+            and str(record.get("destination_incident_id"))
+                == str(incident_id)
+            for record in read_tracking().values()
+        )

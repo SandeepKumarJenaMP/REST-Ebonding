@@ -5,7 +5,8 @@ from src.utils.logger import logger
 from src.utils.update_tracking import (
     is_processed,
     is_synced_copy,
-    is_synced_comment
+    is_synced_comment,
+    should_skip_comment
 )
 
 from src.incidents.update_comments_attachment import (
@@ -17,7 +18,7 @@ from src.incidents.update_comments_attachment import (
 def sync_sdp_updates(sdp_id):
 
     notes = sdp_service.get_request_notes(sdp_id)
-    attachments = sdp_service.list_request_attachments(sdp_id)
+    attachments = sdp_service.list_all_request_attachments(sdp_id)
 
     logger.info("Checking SDP request: %s", sdp_id)
     logger.info("SDP attachments detected: %s", len(attachments))
@@ -29,26 +30,29 @@ def sync_sdp_updates(sdp_id):
 
         attachment_id = str(attachment["id"])
 
-        logger.info(
-            "SDP attachment: %s | ID: %s | Processed: %s | Synced copy: %s",
-            attachment.get("name"),
-            attachment_id,
-            is_processed("sdp", sdp_id, "attachment", attachment_id),
-            is_synced_copy("sdp", sdp_id, "attachment", attachment_id)
+        processed = is_processed(
+            "sdp", sdp_id, "attachment", attachment_id
         )
 
-        if is_processed(
+        synced_copy = is_synced_copy(
             "sdp", sdp_id, "attachment", attachment_id
-        ):
-            continue
+        )
 
-        if is_synced_copy(
-            "sdp", sdp_id, "attachment", attachment_id
-        ):
+        logger.info(
+            "SDP attachment: %s | Source: %s | "
+            "ID: %s | Processed: %s | Synced copy: %s",
+            attachment.get("name"),
+            attachment.get("attachment_source", "request"),
+            attachment_id,
+            processed,
+            synced_copy
+        )
+
+        if processed or synced_copy:
             continue
 
         attachment_ids.append(attachment_id)
-
+        
     if attachment_ids:
 
         result = update_from_sdp(
@@ -71,11 +75,11 @@ def sync_sdp_updates(sdp_id):
         if not comment.strip():
             continue
 
-        if is_synced_comment(comment):
-            continue
-
-        if is_processed(
-            "sdp", sdp_id, "comment", note_id
+        if should_skip_comment(
+            "sdp",
+            sdp_id,
+            note_id,
+            comment
         ):
             continue
 
@@ -149,37 +153,30 @@ def sync_servicenow_updates(snow_sys_id):
         )
 
     # Synchronize comments and work notes
-    for journal in comments + work_notes:
+        for journal in comments + work_notes:
 
-        journal_id = str(journal["sys_id"])
-        comment = journal.get("value") or ""
+            journal_id = str(journal["sys_id"])
+            comment = journal.get("value") or ""
 
-        if not comment.strip():
-            continue
+            if should_skip_comment(
+                "servicenow",
+                snow_sys_id,
+                journal_id,
+                comment
+            ):
+                continue
 
-        if is_synced_comment(comment):
-            continue
+            result = update_from_servicenow(
+                snow_sys_id,
+                comment,
+                [],
+                comment_id=journal_id
+            )
 
-        if is_processed(
-            "servicenow",
-            snow_sys_id,
-            "comment",
-            journal_id
-        ):
-            continue
-
-        result = update_from_servicenow(
-            snow_sys_id,
-            comment,
-            [],
-            comment_id=journal_id
-        )
-
-        logger.info(
-            "ServiceNow comment synchronized: %s",
-            result["comment_updated"]
-        )
-
+            logger.info(
+                "ServiceNow comment synchronized: %s",
+                result["comment_updated"]
+            )
 
 def sync_all_updates():
 

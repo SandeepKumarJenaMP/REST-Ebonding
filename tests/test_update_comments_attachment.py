@@ -24,10 +24,10 @@ DUMMY_FILE = b"Sample attachment content"
 
 
 @patch.object(sync, "find_by_sdp_id")
-@patch.object(sync.sdp_service, "list_request_attachments")
+@patch.object(sync.sdp_service, "list_all_request_attachments")
 @patch.object(sync.sdp_service, "download_sdp_attachment")
 @patch.object(sync.servicenow_service, "upload_incident_attachment")
-@patch.object(sync.servicenow_service, "add_incident_comment")
+@patch.object(sync.servicenow_service, "add_incident_comment_with_id")
 def test_update_from_sdp(
     mock_comment,
     mock_upload,
@@ -53,6 +53,7 @@ def test_update_from_sdp(
         }
     }
 
+    mock_comment.return_value = "journal002"
     result = sync.update_from_sdp(
         "1001",
         "Comment from SDP",
@@ -69,14 +70,18 @@ def test_update_from_sdp(
     )
 
     mock_upload.assert_called_once_with(
-        "snow001", "test.txt", DUMMY_FILE
+        "snow001", 
+        "test.txt", 
+        DUMMY_FILE,
+        "text/plain"
     )
 
     mock_comment.assert_called_once_with(
         "snow001",
-        "Comment from SDP\n\n[REST-EBONDING:sdp:note001]",
+        "Comment from SDP",
         journal_type="work_notes"
     )
+    assert update_tracking.is_synced_copy("servicenow", "snow001", "comment", "journal002")
 
 
 @patch.object(sync, "find_by_snow_id")
@@ -117,6 +122,8 @@ def test_update_from_servicenow(
         ]
     }
 
+    mock_comment.return_value = {"request_note": {"id": "note002"}}
+
     result = sync.update_from_servicenow(
         "snow001",
         "Comment from ServiceNow",
@@ -141,10 +148,10 @@ def test_update_from_servicenow(
 
     mock_comment.assert_called_once_with(
         "1001",
-        "Comment from ServiceNow\n\n"
-        "[REST-EBONDING:servicenow:journal001]",
+        "Comment from ServiceNow",
         public=False
     )
+    assert update_tracking.is_synced_copy("sdp", "1001", "comment", "note002")
     assert update_tracking.is_synced_copy(
         "sdp",
         "1001",
@@ -153,10 +160,10 @@ def test_update_from_servicenow(
     ) is True
 
 @patch.object(sync, "find_by_sdp_id")
-@patch.object(sync.sdp_service, "list_request_attachments")
+@patch.object(sync.sdp_service, "list_all_request_attachments")
 @patch.object(sync.sdp_service, "download_sdp_attachment")
 @patch.object(sync.servicenow_service, "upload_incident_attachment")
-@patch.object(sync.servicenow_service, "add_incident_comment")
+@patch.object(sync.servicenow_service, "add_incident_comment_with_id")
 def test_duplicate_prevention(
     mock_comment,
     mock_upload,
@@ -176,6 +183,8 @@ def test_duplicate_prevention(
     mock_upload.return_value = {
         "result": {"sys_id": "attachment002"}
     }
+
+    mock_comment.return_value = "journal003"
 
     # First synchronization
     first = sync.update_from_sdp(
@@ -249,7 +258,7 @@ def test_reverse_attachment_loop(
     mock_upload.assert_not_called()
 
 @patch.object(sync, "find_by_sdp_id")
-@patch.object(sync.sdp_service, "list_request_attachments")
+@patch.object(sync.sdp_service, "list_all_request_attachments")
 @patch.object(sync.sdp_service, "download_sdp_attachment")
 @patch.object(sync.servicenow_service, "upload_incident_attachment")
 def test_reverse_sdp_attachment_loop(
@@ -321,11 +330,11 @@ def test_servicenow_comment_loop(
 @patch.object(sync, "find_by_sdp_id")
 @patch.object(
     sync.sdp_service,
-    "list_request_attachments"
+    "list_all_request_attachments"
 )
 @patch.object(
     sync.servicenow_service,
-    "add_incident_comment"
+    "add_incident_comment_with_id"
 )
 def test_sdp_comment_loop(
     mock_comment,
@@ -350,10 +359,10 @@ def test_sdp_comment_loop(
     mock_comment.assert_not_called()
 
 @patch.object(sync, "find_by_sdp_id")
-@patch.object(sync.sdp_service, "list_request_attachments")
+@patch.object(sync.sdp_service, "list_all_request_attachments")
 @patch.object(sync.sdp_service, "download_sdp_attachment")
 @patch.object(sync.servicenow_service, "upload_incident_attachment")
-@patch.object(sync.servicenow_service, "add_incident_comment")
+@patch.object(sync.servicenow_service, "add_incident_comment_with_id")
 def test_partial_failure_recovery(
     mock_comment,
     mock_upload,
@@ -376,52 +385,126 @@ def test_partial_failure_recovery(
         }
     }
 
-    # First comment attempt fails, second succeeds
-    mock_comment.side_effect = [
-        RuntimeError("Comment posting failed"),
-        {"result": {"sys_id": "snow001"}}
+    # An uncertain remote write must not be retried blindly.
+    mock_comment.side_effect = RuntimeError("Comment posting failed")
+    with pytest.raises(RuntimeError, match="Comment posting failed"):
+        sync.update_from_sdp("1001", "Test recovery comment", ["501"], comment_id="note001")
+
+    assert update_tracking.is_processed("sdp", "1001", "attachment", "501")
+    record = update_tracking.read_tracking()["sdp:1001:comment:note001"]
+    assert record["status"] == "pending"
+    assert update_tracking.has_pending_comment("servicenow", "snow001")
+
+    result = sync.update_from_sdp("1001", "Test recovery comment", ["501"], comment_id="note001")
+    assert result["comment_updated"] is False
+    assert result["attachments_transferred"] == []
+    mock_upload.assert_called_once()
+    mock_download.assert_called_once()
+    mock_comment.assert_called_once()
+
+    # Reverse synchronization is blocked until reconciliation.
+    with patch.object(sync, "find_by_snow_id", return_value=DUMMY_MAPPING), \
+         patch.object(sync.servicenow_service, "list_incident_attachments", return_value=[]), \
+         patch.object(sync.sdp_service, "add_request_note") as reverse:
+        result = sync.update_from_servicenow("snow001", "Test recovery comment", [], comment_id="journal002")
+        assert result["comment_updated"] is False
+        reverse.assert_not_called()
+
+
+@pytest.mark.parametrize("source, incident_id, item_id, destination_id, destination_incident_id", [
+    ("sdp", "1001", "note001", "journal002", "snow001"),
+    ("servicenow", "snow001", "journal001", "note002", "1001"),
+])
+def test_clean_comment_reverse_loop(source, incident_id, item_id, destination_id, destination_incident_id):
+    update_tracking.mark_processed(source, incident_id, "comment", item_id,
+        destination_id=destination_id, destination_incident_id=destination_incident_id)
+    with patch.object(sync, "find_by_sdp_id", return_value=DUMMY_MAPPING), \
+         patch.object(sync, "find_by_snow_id", return_value=DUMMY_MAPPING), \
+         patch.object(sync.sdp_service, "list_all_request_attachments", return_value=[]), \
+         patch.object(sync.servicenow_service, "list_incident_attachments", return_value=[]), \
+         patch.object(sync.sdp_service, "add_request_note") as sdp_post, \
+         patch.object(sync.servicenow_service, "add_incident_comment_with_id") as snow_post:
+        if source == "sdp":
+            result = sync.update_from_servicenow(destination_incident_id, "Clean comment", [], comment_id=destination_id)
+        else:
+            result = sync.update_from_sdp(destination_incident_id, "Clean comment", [], comment_id=destination_id)
+        assert result["comment_updated"] is False
+        sdp_post.assert_not_called()
+        snow_post.assert_not_called()
+
+@patch.object(sync, "find_by_sdp_id")
+@patch.object(sync.sdp_service, "list_all_request_attachments")
+@patch.object(sync.sdp_service, "download_sdp_attachment")
+@patch.object(sync.sdp_service, "download_sdp_note_attachment")
+@patch.object(sync.servicenow_service, "upload_incident_attachment")
+def test_sdp_note_attachment_transfer(
+    mock_upload,
+    mock_note_download,
+    mock_request_download,
+    mock_list,
+    mock_mapping
+):
+
+    mock_mapping.return_value = DUMMY_MAPPING
+
+    mock_list.return_value = [
+        {
+            "id": "503",
+            "file_id": "66003",
+            "note_id": "note003",
+            "name": "attachment.txt",
+            "content_type": "text/plain",
+            "attachment_source": "note"
+        }
     ]
 
-    # First synchronization attempt
-    with pytest.raises(
-        RuntimeError,
-        match="Comment posting failed"
-    ):
-        sync.update_from_sdp(
-            "1001",
-            "Test recovery comment",
-            ["501"],
-            comment_id="note001"
-        )
+    mock_note_download.return_value = DUMMY_FILE
 
-    # Attachment should already be recorded
-    assert update_tracking.is_processed(
-        "sdp", "1001", "attachment", "501"
-    )
+    mock_upload.return_value = {
+        "result": {
+            "sys_id": "attachment003"
+        }
+    }
 
-    # Failed comment should not be recorded
-    assert not update_tracking.is_processed(
-        "sdp", "1001", "comment", "note001"
-    )
-
-    # Retry synchronization
     result = sync.update_from_sdp(
         "1001",
-        "Test recovery comment",
-        ["501"],
-        comment_id="note001"
+        "",
+        ["503"]
     )
 
     assert result["status"] == "success"
-    assert result["comment_updated"] is True
-    assert result["attachments_transferred"] == []
 
-    mock_upload.assert_called_once()
-    mock_download.assert_called_once()
+    assert result["attachments_transferred"] == [
+        "attachment.txt"
+    ]
 
-    assert mock_comment.call_count == 2
+    assert result["comment_updated"] is False
 
-    assert update_tracking.is_processed(
-        "sdp", "1001", "comment", "note001"
+    mock_note_download.assert_called_once_with(
+        "1001",
+        "note003",
+        "66003"
     )
 
+    mock_request_download.assert_not_called()
+
+    mock_upload.assert_called_once_with(
+        "snow001",
+        "attachment.txt",
+        DUMMY_FILE,
+        "text/plain"
+    )
+
+    assert update_tracking.is_processed(
+        "sdp",
+        "1001",
+        "attachment",
+        "503"
+    )
+
+    assert update_tracking.is_synced_copy(
+        "servicenow",
+        "snow001",
+        "attachment",
+        "attachment003"
+    )
