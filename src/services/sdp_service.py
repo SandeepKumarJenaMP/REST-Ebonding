@@ -82,6 +82,9 @@ def sdp_request(method, path="", payload=None):
     if response.status_code == 401:
         refresh_access_token()
         response = send_request()
+#temporary fix for SDP API returning 401 even with valid token, log the error and raise exception
+    if response.status_code == 401:
+        print("SDP API error:", response.text)
 
     response.raise_for_status()
 
@@ -204,3 +207,19 @@ def list_new_requests(since_ms, prefix, batch_size=50):
         start_index += len(requests_list)
 
     return all_requests
+
+
+def update_request(request_id, request_data):
+    request_id = quote(str(request_id), safe="")
+
+    payload = {
+        "request": request_data
+    }
+
+    result = sdp_request(
+        "PUT",
+        f"/{request_id}",
+        payload=payload
+    )
+
+    return result["request"]

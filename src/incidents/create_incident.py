@@ -1,4 +1,3 @@
-
 from html import escape
 from html.parser import HTMLParser
 from threading import Lock
@@ -60,6 +59,88 @@ def existing_result(mapping):
     }
 
 
+def format_sdp_display_id(display_id):
+    if display_id is None:
+        raise ValueError("SDP display ID is missing")
+
+    value = str(display_id).strip().lstrip("#")
+
+    if not value:
+        raise ValueError("SDP display ID is empty")
+
+    return f"#{value}"
+
+
+def update_cross_references(mapping):
+    sdp_id = mapping["sdp_id"]
+    snow_sys_id = mapping["snow_sys_id"]
+
+    if not (
+        config.SDP_SNOW_NUMBER_FIELD
+        or config.SNOW_SDP_REQUEST_ID_FIELD
+    ):
+        return {"status": "disabled"}
+
+    errors = []
+
+    try:
+        if config.SDP_SNOW_NUMBER_FIELD:
+            snow_number = mapping["snow_number"]
+
+            if not snow_number:
+                raise ValueError("ServiceNow number is missing")
+
+            sdp_service.update_request(
+                sdp_id,
+                {
+                    "udf_fields": {
+                        config.SDP_SNOW_NUMBER_FIELD: snow_number
+                    }
+                }
+            )
+
+    except Exception as error:
+        errors.append("SDP")
+
+        logger.error(
+            "SDP cross-reference update failed: %s",
+            type(error).__name__
+        )
+
+    try:
+        if config.SNOW_SDP_REQUEST_ID_FIELD:
+            sdp_incident = sdp_service.get_request(sdp_id)
+
+            display_id = format_sdp_display_id(
+                sdp_incident.get("display_id")
+            )
+
+            servicenow_service.update_incident(
+                snow_sys_id,
+                {
+                    config.SNOW_SDP_REQUEST_ID_FIELD: display_id
+                }
+            )
+
+    except Exception as error:
+        errors.append("ServiceNow")
+
+        logger.error(
+            "ServiceNow cross-reference update failed: %s",
+            type(error).__name__
+        )
+
+    if errors:
+        return {
+            "status": "partial_failure",
+            "failed_platforms": errors
+        }
+
+    logger.info("Incident cross-references updated")
+
+    return {"status": "completed"}
+
+
 # SDP -> ServiceNow
 def create_from_sdp(sdp_id):
     with _creation_lock:
@@ -113,12 +194,15 @@ def create_from_sdp(sdp_id):
             source="SDP"
         )
 
+        cross_reference = update_cross_references(mapping)
+
         logger.info("SDP to ServiceNow incident created")
 
         return {
             "status": "created",
             "direction": "SDP -> ServiceNow",
-            "mapping": mapping
+            "mapping": mapping,
+            "cross_reference": cross_reference
         }
 
 
@@ -194,10 +278,13 @@ def create_from_servicenow(snow_sys_id):
             source="ServiceNow"
         )
 
+        cross_reference = update_cross_references(mapping)
+
         logger.info("ServiceNow to SDP incident created")
 
         return {
             "status": "created",
             "direction": "ServiceNow -> SDP",
-            "mapping": mapping
+            "mapping": mapping,
+            "cross_reference": cross_reference
         }

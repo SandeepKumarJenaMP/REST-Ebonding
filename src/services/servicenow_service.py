@@ -147,3 +147,15 @@ def list_new_incidents(since_ms, prefix, batch_size=50):
         offset += batch_size
 
     return all_incidents
+
+
+def update_incident(sys_id, incident_data):
+    sys_id = quote(str(sys_id), safe="")
+
+    result = snow_request(
+        "PATCH",
+        f"/{sys_id}",
+        payload=incident_data
+    )
+
+    return result["result"]

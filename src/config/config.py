@@ -47,3 +47,11 @@ SYNC_BATCH_SIZE = int(
 SYNC_TEST_PREFIX = os.getenv(
     "SYNC_TEST_PREFIX", "AUTO-SYNC-TEST"
 )
+# Incident cross-reference fields
+SDP_SNOW_NUMBER_FIELD = os.getenv(
+    "SDP_SNOW_NUMBER_FIELD", ""
+)
+
+SNOW_SDP_REQUEST_ID_FIELD = os.getenv(
+    "SNOW_SDP_REQUEST_ID_FIELD", ""
+)

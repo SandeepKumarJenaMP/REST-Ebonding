@@ -1,4 +1,3 @@
-
 import pytest
 from unittest.mock import patch
 
@@ -16,6 +15,18 @@ SNOW_ID = "46f3b192db123010a9871234569619ab"
 
 @pytest.fixture(autouse=True)
 def setup_test_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        config,
+        "SDP_SNOW_NUMBER_FIELD",
+        ""
+    )
+
+    monkeypatch.setattr(
+        config,
+        "SNOW_SDP_REQUEST_ID_FIELD",
+        ""
+    )
+
     monkeypatch.setattr(
         config,
         "MAPPING_FILE",
@@ -170,6 +181,7 @@ def test_failed_creation_blocks_blind_retry(mock_get, mock_create):
     result = create_from_sdp("1025")
 
     assert result["status"] == "pending"
+
     mock_create.assert_called_once()
 
 
