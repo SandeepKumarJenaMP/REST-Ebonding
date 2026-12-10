@@ -52,7 +52,7 @@ def sync_sdp_updates(sdp_id):
             continue
 
         attachment_ids.append(attachment_id)
-        
+
     if attachment_ids:
 
         result = update_from_sdp(
@@ -114,6 +114,21 @@ def sync_servicenow_updates(snow_sys_id):
         "work_notes"
     )
 
+    logger.info(
+        "Checking ServiceNow incident: %s",
+        snow_sys_id
+    )
+
+    logger.info(
+        "ServiceNow attachments detected: %s",
+        len(attachments)
+    )
+
+    logger.info(
+        "ServiceNow journal entries detected: %s",
+        len(comments) + len(work_notes)
+    )
+
     # Synchronize new attachments
     attachment_ids = []
 
@@ -152,32 +167,32 @@ def sync_servicenow_updates(snow_sys_id):
             len(result["attachments_transferred"])
         )
 
-    # Synchronize comments and work notes
-        for journal in comments + work_notes:
+    # Synchronize comments independently
+    for journal in comments + work_notes:
 
-            journal_id = str(journal["sys_id"])
-            comment = journal.get("value") or ""
+        journal_id = str(journal["sys_id"])
+        comment = journal.get("value") or ""
 
-            if should_skip_comment(
-                "servicenow",
-                snow_sys_id,
-                journal_id,
-                comment
-            ):
-                continue
+        if should_skip_comment(
+            "servicenow",
+            snow_sys_id,
+            journal_id,
+            comment
+        ):
+            continue
 
-            result = update_from_servicenow(
-                snow_sys_id,
-                comment,
-                [],
-                comment_id=journal_id
-            )
+        result = update_from_servicenow(
+            snow_sys_id,
+            comment,
+            [],
+            comment_id=journal_id
+        )
 
-            logger.info(
-                "ServiceNow comment synchronized: %s",
-                result["comment_updated"]
-            )
-
+        logger.info(
+            "ServiceNow comment synchronized: %s",
+            result["comment_updated"]
+        )
+        
 def sync_all_updates():
 
     mappings = incident_mapping.read_mappings()
