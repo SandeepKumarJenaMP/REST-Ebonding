@@ -1,3 +1,4 @@
+from src.config import config
 from src.services import sdp_service, servicenow_service
 from src.utils import incident_mapping
 from src.utils.logger import logger
@@ -194,6 +195,10 @@ def sync_servicenow_updates(snow_sys_id):
         )
         
 def sync_all_updates():
+    prefix = config.SYNC_TEST_PREFIX
+
+    if not prefix or not prefix.strip():
+        raise ValueError("Sync test prefix cannot be empty")
 
     mappings = incident_mapping.read_mappings()
 
@@ -206,6 +211,35 @@ def sync_all_updates():
         snow_sys_id = mapping.get("snow_sys_id")
 
         if not sdp_id or not snow_sys_id:
+            continue
+
+        # Verify that both incidents belong to the test scope
+        try:
+            sdp_incident = sdp_service.get_request(sdp_id)
+
+            snow_incident = (
+                servicenow_service.get_incident(snow_sys_id)
+            )
+
+            sdp_subject = str(
+                sdp_incident.get("subject") or ""
+            )
+
+            snow_subject = str(
+                snow_incident.get("short_description") or ""
+            )
+
+            if not (
+                sdp_subject.startswith(prefix)
+                and snow_subject.startswith(prefix)
+            ):
+                continue
+
+        except Exception as error:
+            logger.error(
+                "Incident scope verification failed: %s",
+                type(error).__name__
+            )
             continue
 
         try:

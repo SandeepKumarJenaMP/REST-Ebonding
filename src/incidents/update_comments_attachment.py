@@ -176,6 +176,10 @@ def update_from_sdp(sdp_id, comment, attachment_ids=None,comment_id=None):
         )
 
         destination_id = response.get("result", {}).get("sys_id")
+        if not destination_id:
+            raise RuntimeError(
+                "ServiceNow destination attachment ID not found"
+            )
 
         mark_processed(
             "sdp",

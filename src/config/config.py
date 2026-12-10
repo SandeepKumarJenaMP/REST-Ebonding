@@ -55,3 +55,7 @@ SDP_SNOW_NUMBER_FIELD = os.getenv(
 SNOW_SDP_REQUEST_ID_FIELD = os.getenv(
     "SNOW_SDP_REQUEST_ID_FIELD", ""
 )
+
+AUTO_UPDATE_ENABLED = os.getenv(
+    "AUTO_UPDATE_ENABLED", "false"
+).lower() == "true"

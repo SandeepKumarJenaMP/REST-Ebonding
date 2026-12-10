@@ -16,7 +16,7 @@ from src.incidents.create_incident import (
 from src.utils import incident_mapping
 from src.utils.logger import logger
 
-import os
+#import os
 
 from src.incidents.auto_update_sync import (
     sync_all_updates
@@ -183,43 +183,28 @@ def sync_servicenow_resolutions(since_ms):
 
 def sync_once(since_ms):
 
-    # Existing SDP incident creation
+    # 1. SDP incident creation
     try:
         sync_sdp(since_ms)
 
     except Exception as error:
-        logger.error("SDP polling failed: %s", type(error).__name__)
+        logger.error(
+            "SDP polling failed: %s",
+            type(error).__name__
+        )
 
-    # Existing ServiceNow incident creation
+    # 2. ServiceNow incident creation
     try:
         sync_servicenow(since_ms)
 
     except Exception as error:
-        logger.error("ServiceNow polling failed: %s", type(error).__name__)
-
-    try:
-        sync_sdp_resolutions(since_ms)
-    except Exception as error:
         logger.error(
-            "SDP resolution polling failed: %s",
+            "ServiceNow polling failed: %s",
             type(error).__name__
         )
 
-    try:
-        sync_servicenow_resolutions(since_ms)
-    except Exception as error:
-        logger.error(
-            "ServiceNow resolution polling failed: %s",
-            type(error).__name__
-        )
-
-
-
-
-    # Automatic comment and attachment synchronization
-    if os.getenv(
-        "AUTO_UPDATE_ENABLED", "false"
-    ).lower() == "true":
+    # 3. Comments and attachments
+    if config.AUTO_UPDATE_ENABLED:
 
         try:
             sync_all_updates()
@@ -229,6 +214,26 @@ def sync_once(since_ms):
                 "Automatic update polling failed: %s",
                 type(error).__name__
             )
+
+    # 4. SDP incident resolution
+    try:
+        sync_sdp_resolutions(since_ms)
+
+    except Exception as error:
+        logger.error(
+            "SDP resolution polling failed: %s",
+            type(error).__name__
+        )
+
+    # 5. ServiceNow incident resolution
+    try:
+        sync_servicenow_resolutions(since_ms)
+
+    except Exception as error:
+        logger.error(
+            "ServiceNow resolution polling failed: %s",
+            type(error).__name__
+        )
             
 
 def run_worker(since_ms):
