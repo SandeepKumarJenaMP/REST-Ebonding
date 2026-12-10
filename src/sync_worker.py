@@ -16,6 +16,11 @@ from src.incidents.create_incident import (
 from src.utils import incident_mapping
 from src.utils.logger import logger
 
+import os
+
+from src.incidents.auto_update_sync import (
+    sync_all_updates
+)
 
 _stop_event = Event()
 _worker_thread = None
@@ -177,13 +182,18 @@ def sync_servicenow_resolutions(since_ms):
 
 
 def sync_once(since_ms):
+
+    # Existing SDP incident creation
     try:
         sync_sdp(since_ms)
+
     except Exception as error:
         logger.error("SDP polling failed: %s", type(error).__name__)
 
+    # Existing ServiceNow incident creation
     try:
         sync_servicenow(since_ms)
+
     except Exception as error:
         logger.error("ServiceNow polling failed: %s", type(error).__name__)
 
@@ -205,6 +215,21 @@ def sync_once(since_ms):
 
 
 
+
+    # Automatic comment and attachment synchronization
+    if os.getenv(
+        "AUTO_UPDATE_ENABLED", "false"
+    ).lower() == "true":
+
+        try:
+            sync_all_updates()
+
+        except Exception as error:
+            logger.error(
+                "Automatic update polling failed: %s",
+                type(error).__name__
+            )
+            
 
 def run_worker(since_ms):
     logger.info("Automatic synchronization worker started")

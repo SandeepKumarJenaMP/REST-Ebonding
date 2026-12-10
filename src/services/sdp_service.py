@@ -205,6 +205,7 @@ def list_new_requests(since_ms, prefix, batch_size=50):
     return all_requests
 
 
+
 def update_request(request_id, request_data):
     request_id = quote(str(request_id), safe="")
 
@@ -334,3 +335,254 @@ def resolve_request(request_id):
         request_id,
         status_name="Resolved"
     )
+
+
+def get_request_notes(request_id):
+    if not request_id:
+        raise ValueError("Request ID is required")
+
+    result = sdp_request(
+        "GET",
+        f"/{request_id}/notes"
+    )
+
+    return result["notes"]
+
+
+def add_request_note(request_id, comment, public=False):
+
+    if not request_id:
+        raise ValueError("Request ID is required")
+
+    if not comment or not comment.strip():
+        raise ValueError("Comment is required")
+
+    payload = {
+        "request_note": {
+            "description": comment.strip(),
+            "show_to_requester": public,
+            "mark_first_response": False,
+            "add_to_linked_requests": False,
+            "notify_technician": False
+        }
+    }
+
+    return sdp_request(
+        "POST",
+        f"/{request_id}/notes",
+        payload=payload
+    )
+
+
+def list_request_attachments(request_id):
+    request = get_request(request_id)
+    return request.get("attachments", [])
+
+
+def download_sdp_attachment(request_id, file_id):
+    url = (
+        f"{config.SDP_REQUESTS_URL}"
+        f"/{request_id}/_uploads/{file_id}"
+    )
+
+    def download():
+        return requests.get(
+            url,
+            headers={
+                "Authorization": f"Zoho-oauthtoken {_access_token}"
+            },
+            timeout=config.REQUEST_TIMEOUT,
+            allow_redirects=False
+        )
+
+    response = download()
+
+    if response.status_code == 401:
+        refresh_access_token()
+        response = download()
+
+    if 300 <= response.status_code < 400:
+        raise RuntimeError("Unexpected attachment redirect")
+
+    response.raise_for_status()
+
+    return response.content
+
+
+def upload_request_attachment(
+    request_id,
+    filename,
+    file_content,
+    content_type="application/octet-stream"
+):
+    url = (
+        f"{config.SDP_REQUESTS_URL}"
+        f"/{request_id}/_uploads"
+    )
+
+    def upload():
+        return requests.post(
+            url,
+            headers={
+                "Authorization": f"Zoho-oauthtoken {_access_token}",
+                "Accept": "application/vnd.manageengine.sdp.v3+json"
+            },
+            files={
+                "filename": (
+                    filename,
+                    file_content,
+                    content_type
+                )
+            },
+            data={"addtoattachment": "true"},
+            timeout=config.REQUEST_TIMEOUT,
+            allow_redirects=False
+        )
+
+    response = upload()
+
+    if response.status_code == 401:
+        refresh_access_token()
+        response = upload()
+
+    if 300 <= response.status_code < 400:
+        raise RuntimeError("Unexpected attachment redirect")
+
+    response.raise_for_status()
+
+    result = response.json()
+
+    statuses = result.get("response_status", [])
+
+    if isinstance(statuses, dict):
+        statuses = [statuses]
+
+    if not statuses or any(
+        str(status.get("status_code")) != "2000"
+        for status in statuses
+    ):
+        raise RuntimeError("SDP attachment upload failed")
+
+    return result
+
+
+def get_request_note_details(request_id, note_id):
+
+    if not request_id or not note_id:
+        raise ValueError("Request ID and note ID are required")
+
+    result = sdp_request(
+        "GET",
+        f"/{request_id}/notes/{note_id}"
+    )
+
+    return result["request_note"]
+
+
+def list_note_attachments(request_id, note_id):
+
+    note = get_request_note_details(
+        request_id,
+        note_id
+    )
+
+    attachments = note.get("attachments") or []
+
+    return [
+        {
+            **attachment,
+            "note_id": str(note_id),
+            "attachment_source": "note"
+        }
+        for attachment in attachments
+    ]
+
+
+def download_sdp_note_attachment(
+    request_id,
+    note_id,
+    file_id
+):
+
+    if not request_id or not note_id or not file_id:
+        raise ValueError(
+            "Request ID, note ID and file ID are required"
+        )
+
+    url = (
+        f"{config.SDP_REQUESTS_URL}"
+        f"/{request_id}/notes/{note_id}"
+        f"/_uploads/{file_id}"
+    )
+
+    def download(token):
+        return requests.get(
+            url,
+            headers={
+                "Authorization": f"Zoho-oauthtoken {token}"
+            },
+            timeout=config.REQUEST_TIMEOUT,
+            allow_redirects=False
+        )
+
+    token = _access_token or refresh_access_token()
+
+    response = download(token)
+
+    if response.status_code == 401:
+        token = refresh_access_token()
+        response = download(token)
+
+    if 300 <= response.status_code < 400:
+        raise RuntimeError(
+            "Unexpected SDP attachment download redirect"
+        )
+
+    response.raise_for_status()
+
+    return response.content
+
+
+def list_all_request_attachments(request_id):
+
+    if not request_id:
+        raise ValueError("Request ID is required")
+
+    all_attachments = {}
+
+    # Retrieve request-level attachments
+    request_attachments = list_request_attachments(
+        request_id
+    )
+
+    for attachment in request_attachments:
+
+        attachment_id = str(attachment["id"])
+
+        all_attachments[attachment_id] = {
+            **attachment,
+            "note_id": None,
+            "attachment_source": "request"
+        }
+
+    # Retrieve note-level attachments
+    notes = get_request_notes(request_id)
+
+    for note in notes:
+
+        note_id = str(note["id"])
+
+        note_attachments = list_note_attachments(
+            request_id,
+            note_id
+        )
+
+        for attachment in note_attachments:
+
+            attachment_id = str(attachment["id"])
+
+            all_attachments[attachment_id] = attachment
+
+    return list(all_attachments.values())
+
+
