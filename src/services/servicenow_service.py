@@ -1,4 +1,3 @@
-
 import requests
 from urllib.parse import quote
 
@@ -149,6 +148,75 @@ def list_new_incidents(since_ms, prefix, batch_size=50):
     return all_incidents
 
 
+def list_updated_incidents(since_ms, prefix, batch_size=50):
+    from datetime import datetime, timezone
+    import re
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", prefix):
+        raise ValueError("Invalid test prefix")
+
+    if not 1 <= batch_size <= 100:
+        raise ValueError("Invalid batch size")
+
+    since_utc = datetime.fromtimestamp(
+        since_ms / 1000,
+        tz=timezone.utc
+    )
+
+    since_text = since_utc.strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+
+    all_incidents = []
+    seen_ids = set()
+    offset = 0
+
+    while True:
+        params = {
+            "sysparm_query": (
+                f"short_descriptionSTARTSWITH{prefix}"
+                f"^sys_updated_on>={since_text}"
+                "^ORDERBYsys_updated_on"
+                "^ORDERBYsys_id"
+            ),
+            "sysparm_fields": (
+                "sys_id,number,short_description,"
+                "sys_updated_on,state"
+            ),
+            "sysparm_limit": batch_size,
+            "sysparm_offset": offset,
+            "sysparm_display_value": "false",
+            "sysparm_exclude_reference_link": "true"
+        }
+
+        result = snow_request("GET", params=params)
+        incidents = result.get("result", [])
+
+        if not incidents:
+            break
+
+        new_ids = set()
+
+        for item in incidents:
+            sys_id = str(item.get("sys_id") or "")
+
+            if not sys_id or sys_id in seen_ids:
+                continue
+
+            new_ids.add(sys_id)
+            seen_ids.add(sys_id)
+            all_incidents.append(item)
+
+        if not new_ids:
+            raise RuntimeError(
+                "ServiceNow pagination did not advance"
+            )
+
+        offset += len(incidents)
+
+    return all_incidents
+
+
 def update_incident(sys_id, incident_data):
     sys_id = quote(str(sys_id), safe="")
 
@@ -158,4 +226,11 @@ def update_incident(sys_id, incident_data):
         payload=incident_data
     )
 
-    return result["result"]
+    incident = result["result"]
+
+    if incident.get("sys_id") != sys_id:
+        raise RuntimeError(
+            "ServiceNow returned an unexpected incident"
+        )
+
+    return incident

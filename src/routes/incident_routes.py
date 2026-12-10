@@ -4,6 +4,10 @@ import hmac
 import requests
 
 from flask import Blueprint, request, jsonify
+from src.incidents.resolve_incident import (
+    resolve_from_sdp,
+    resolve_from_servicenow
+)
 
 from src.config import config
 from src.incidents.create_incident import (
@@ -160,6 +164,65 @@ def create_snow_incident():
             "skipped": 200,
             "pending": 409
         }[result["status"]]
+
+        return jsonify(result), status_code
+
+    except Exception as error:
+        return handle_error(error)
+
+
+
+# SDP -> ServiceNow: Resolve incident
+@incident_bp.route("/resolve/sdp", methods=["POST"])
+def resolve_sdp_incident():
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body required"}), 400
+
+    sdp_id = str(data.get("id", ""))
+
+    if not re.fullmatch(r"\d+", sdp_id):
+        return jsonify({
+            "error": "Valid SDP request ID is required"
+        }), 400
+
+    try:
+        result = resolve_from_sdp(sdp_id)
+
+        status_code = {
+            "resolved": 200,
+            "skipped": 200
+        }.get(result["status"], 500)
+
+        return jsonify(result), status_code
+
+    except Exception as error:
+        return handle_error(error)
+
+
+# ServiceNow -> SDP: Resolve incident
+@incident_bp.route("/resolve/servicenow", methods=["POST"])
+def resolve_snow_incident():
+    data = request.get_json(silent=True)
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body required"}), 400
+
+    sys_id = str(data.get("sys_id", "")).lower()
+
+    if not re.fullmatch(r"[a-f0-9]{32}", sys_id):
+        return jsonify({
+            "error": "Valid ServiceNow sys_id is required"
+        }), 400
+
+    try:
+        result = resolve_from_servicenow(sys_id)
+
+        status_code = {
+            "resolved": 200,
+            "skipped": 200
+        }.get(result["status"], 500)
 
         return jsonify(result), status_code
 

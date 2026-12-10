@@ -1,6 +1,11 @@
 import time
 from threading import Event, Thread, Lock
 
+from src.incidents.resolve_incident import (
+    resolve_from_sdp,
+    resolve_from_servicenow
+)
+
 from src.config import config
 from src.services import sdp_service
 from src.services import servicenow_service
@@ -87,29 +92,141 @@ def sync_servicenow(since_ms):
             )
 
 
+def sync_sdp_resolutions(since_ms):
+    records = sdp_service.list_updated_requests(
+        since_ms,
+        config.SYNC_TEST_PREFIX,
+        config.SYNC_BATCH_SIZE
+    )
+
+    for record in records:
+        sdp_id = str(record.get("id") or "")
+
+        try:
+            if not sdp_id:
+                continue
+
+            mapping = incident_mapping.find_by_sdp_id(sdp_id)
+
+            if not mapping or mapping.get("status") != "completed":
+                continue
+
+            status = record.get("status") or {}
+
+            if isinstance(status, dict):
+                status_name = str(status.get("name") or "").lower()
+            else:
+                status_name = str(status).lower()
+
+            if status_name != "resolved":
+                continue
+
+            result = resolve_from_sdp(sdp_id)
+
+            logger.info(
+                "Automatic SDP -> ServiceNow resolution: %s",
+                result["status"]
+            )
+
+        except Exception as error:
+            logger.error(
+                "SDP resolution synchronization failed: %s",
+                type(error).__name__
+            )
+
+
+def sync_servicenow_resolutions(since_ms):
+    records = servicenow_service.list_updated_incidents(
+        since_ms,
+        config.SYNC_TEST_PREFIX,
+        config.SYNC_BATCH_SIZE
+    )
+
+    for record in records:
+        snow_sys_id = str(record.get("sys_id") or "")
+
+        try:
+            if not snow_sys_id:
+                continue
+
+            mapping = incident_mapping.find_by_snow_id(
+                snow_sys_id
+            )
+
+            if not mapping or mapping.get("status") != "completed":
+                continue
+
+            state = str(record.get("state") or "").lower()
+
+            if state not in ("6", "resolved"):
+                continue
+
+            result = resolve_from_servicenow(snow_sys_id)
+
+            logger.info(
+                "Automatic ServiceNow -> SDP resolution: %s",
+                result["status"]
+            )
+
+        except Exception as error:
+            logger.error(
+                "ServiceNow resolution synchronization failed: %s",
+                type(error).__name__
+            )
+
+
+
 def sync_once(since_ms):
     try:
         sync_sdp(since_ms)
     except Exception as error:
-        logger.error(
-            "SDP polling failed: %s",
-            type(error).__name__
-        )
+        logger.error("SDP polling failed: %s", type(error).__name__)
 
     try:
         sync_servicenow(since_ms)
     except Exception as error:
+        logger.error("ServiceNow polling failed: %s", type(error).__name__)
+
+    try:
+        sync_sdp_resolutions(since_ms)
+    except Exception as error:
         logger.error(
-            "ServiceNow polling failed: %s",
+            "SDP resolution polling failed: %s",
             type(error).__name__
         )
+
+    try:
+        sync_servicenow_resolutions(since_ms)
+    except Exception as error:
+        logger.error(
+            "ServiceNow resolution polling failed: %s",
+            type(error).__name__
+        )
+
+
 
 
 def run_worker(since_ms):
     logger.info("Automatic synchronization worker started")
 
+    last_sync_ms = since_ms
+    overlap_ms = config.SYNC_INTERVAL * 2000
+
     while not _stop_event.is_set():
-        sync_once(since_ms)
+        cycle_start_ms = int(time.time() * 1000)
+
+        window_start_ms = max(
+            since_ms,
+            last_sync_ms - overlap_ms
+        )
+
+        logger.info("Starting synchronization cycle")
+
+        sync_once(window_start_ms)
+
+        logger.info("Synchronization cycle completed")
+
+        last_sync_ms = cycle_start_ms
 
         _stop_event.wait(config.SYNC_INTERVAL)
 

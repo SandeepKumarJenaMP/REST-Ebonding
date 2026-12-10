@@ -1,4 +1,3 @@
-
 import json
 import requests
 from threading import Lock
@@ -82,9 +81,6 @@ def sdp_request(method, path="", payload=None):
     if response.status_code == 401:
         refresh_access_token()
         response = send_request()
-#temporary fix for SDP API returning 401 even with valid token, log the error and raise exception
-    if response.status_code == 401:
-        print("SDP API error:", response.text)
 
     response.raise_for_status()
 
@@ -223,3 +219,118 @@ def update_request(request_id, request_data):
     )
 
     return result["request"]
+
+
+def list_updated_requests(since_ms, prefix, batch_size=50):
+    if not prefix or not prefix.strip():
+        raise ValueError("Test prefix must not be empty")
+
+    if not 1 <= batch_size <= 100:
+        raise ValueError("Batch size must be between 1 and 100")
+
+    all_requests = []
+    seen_ids = set()
+    start_index = 1
+
+    while True:
+        payload = {
+            "list_info": {
+                "row_count": batch_size,
+                "start_index": start_index,
+                "sort_field": "last_updated_time",
+                "sort_order": "asc",
+                "search_criteria": {
+                    "field": "subject",
+                    "condition": "starts with",
+                    "value": prefix,
+                    "children": [
+                        {
+                            "field": "last_updated_time",
+                            "condition": "greater or equal",
+                            "value": str(since_ms),
+                            "logical_operator": "AND"
+                        }
+                    ]
+                }
+            }
+        }
+
+        result = sdp_request("GET", payload=payload)
+
+        requests_list = result.get("requests", [])
+        list_info = result.get("list_info", {})
+
+        if not requests_list:
+            break
+
+        new_ids = set()
+
+        for item in requests_list:
+            request_id = str(item.get("id") or "")
+            subject = str(item.get("subject") or "")
+
+            if not request_id or request_id in seen_ids:
+                continue
+
+            new_ids.add(request_id)
+            seen_ids.add(request_id)
+
+            if (
+                subject.startswith(prefix)
+                and item.get("is_service_request") is False
+            ):
+                all_requests.append(item)
+
+        if not list_info.get("has_more_rows", False):
+            break
+
+        if not new_ids:
+            raise RuntimeError("SDP pagination did not advance")
+
+        start_index += len(requests_list)
+
+    return all_requests
+
+
+def add_request_resolution(request_id, resolution_content):
+    request_id = quote(str(request_id), safe="")
+
+    if not resolution_content or not resolution_content.strip():
+        raise ValueError("Resolution content cannot be empty")
+
+    payload = {
+        "resolution": {
+            "content": resolution_content.strip()
+        }
+    }
+
+    return sdp_request(
+        "POST",
+        f"/{request_id}/resolutions",
+        payload=payload
+    )
+
+
+def update_request_status(request_id, status_name="Resolved"):
+    request_id = quote(str(request_id), safe="")
+
+    payload = {
+        "request": {
+            "status": {
+                "name": status_name
+            }
+        }
+    }
+
+    return sdp_request(
+        "PUT",
+        f"/{request_id}",
+        payload=payload
+    )
+
+
+def resolve_request(request_id):
+    return update_request_status(
+        request_id,
+        status_name="Resolved"
+    )
